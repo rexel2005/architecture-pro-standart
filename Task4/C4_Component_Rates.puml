@@ -1,0 +1,53 @@
+@startuml C4_Component_Rates
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+LAYOUT_WITH_LEGEND()
+title Диаграмма компонентов C4 — Передача ставок по депозитам
+
+Person(cc_manager, "Менеджер кол-центра", "Консультирует клиентов по ставкам")
+
+Person(partner_op, "Оператор партнёрского кол-центра", "Консультирует клиентов по ставкам")
+
+Person(bo_dep, "Менеджер бэк-офиса (депозиты)", "Обновляет ставки в АБС")
+
+System_Boundary(abs_boundary, "АБС") {
+    Component(abs_client, "Десктоп-клиент АБС", "Delphi", "Интерфейс для менеджеров бэк-офиса")
+    ComponentDb(abs_db, "БД АБС", "Oracle PL-SQL", "Хранение ставок по депозитам, расчёт на основе ставки рефинансирования ЦБ и кредитного портфеля")
+}
+
+System_Boundary(integration_svc, "Сервис интеграции депозитов АБС [Java]") {
+    Component(rates_cache, "Rates Cache Manager", "Java, Spring Scheduler", "Читает ставки из Oracle по расписанию (каждый час), кэширует в памяти. Минимизирует нагрузку на БД")
+    Component(rest_api, "REST API Controller", "Java, Spring Boot", "GET /api/v1/deposit-rates Предоставляет актуальные ставки из кэша. Потребитель: система кол-центра")
+    Component(sftp_generator, "SFTP File Generator", "Java, Spring Scheduler", "Формирует CSV-файл со ставками по расписанию и выгружает на SFTP-сервер")
+}
+
+Component(sftp_server, "SFTP-сервер", "OpenSSH SFTP", "Хранит файлы со ставками. Доступ по сертификатам и IP-фильтрации")
+
+System_Boundary(cc_boundary, "Система кол-центра банка") {
+    Component(rates_client, "Rates Integration Client", "Java, Spring Boot", "Периодически запрашивает ставки через REST API сервиса интеграции. Сохраняет в PostgreSQL")
+    ComponentDb(cc_db, "БД кол-центра", "PostgreSQL", "Хранение ставок для отображения")
+    Component(rates_ui, "Rates UI Module", "React.js", "Новый раздел «Ставки по депозитам» в веб-интерфейсе кол-центра")
+}
+
+System_Ext(partner_cc, "Система партнёрского кол-центра", "Внешняя система. Забирает CSV-файлы с SFTP-сервера")
+
+Rel_D(bo_dep, abs_client, "Обновляет ставки по депозитам", "Десктоп")
+Rel_D(abs_client, abs_db, "CRUD операции со ставками", "SQL / PL-SQL")
+
+Rel_D(abs_db, rates_cache, "Чтение ставок по расписанию (1 раз в час)", "JDBC / SQL")
+
+Rel_R(rates_cache, rest_api, "Актуальные ставки из кэша")
+Rel_R(rates_cache, sftp_generator, "Актуальные ставки для формирования файла")
+
+Rel_D(sftp_generator, sftp_server, "Выгрузка CSV-файла со ставками", "SFTP")
+
+Rel_D(rest_api, rates_client, "GET /api/v1/deposit-rates (периодический опрос)", "REST / HTTPS")
+Rel_D(rates_client, cc_db, "Сохранение ставок", "SQL")
+Rel_U(cc_db, rates_ui, "Чтение ставок для отображения", "SQL")
+
+Rel_D(cc_manager, rates_ui, "Просмотр актуальных ставок", "Веб-интерфейс")
+
+Rel_D(sftp_server, partner_cc, "Забор CSV-файла со ставками", "SFTP")
+Rel_D(partner_op, partner_cc, "Просмотр ставок", "Внутренний интерфейс")
+
+@enduml

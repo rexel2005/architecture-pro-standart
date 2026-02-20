@@ -1,0 +1,100 @@
+@startuml C4_Component_Credit
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+LAYOUT_WITH_LEGEND()
+title Диаграмма компонентов C4 — Подача заявки на кредит онлайн
+
+Person(client, "Существующий клиент", "Подаёт заявку на кредит через ИБ")
+Person(client_new, "Новый клиент", "Подаёт заявку через сайт")
+Person(bo_cred, "Менеджер кредитов (бэк-офис)", "Обрабатывает заявки в Конвейере")
+Person(front_mgr, "Менеджер фронт-офиса", "Продолжает заявку с сайта в АБС")
+
+Component(api_gw, "API Gateway", "Nginx / Kong", "Маршрутизация, TLS, балансировка. Общий для всех микросервисов")
+
+System_Boundary(credit_svc_boundary, "Микросервис кредитов [Java Spring Boot]") {
+    Component(credit_api, "Credit Application Controller", "Spring MVC, REST", "Приём заявок из ИБ и сайта. Валидация, СМС-код. GET/POST /api/v1/credits")
+    Component(preapproved_mgr, "Pre-approved Offers Manager", "Spring Service", "Хранение и выдача предодобренных предложений. Обновление из batch-скоринга")
+    Component(scoring_client, "Scoring Client", "Spring RestTemplate", "Вызов REST API системы скоринга. Полная и упрощённая процедура")
+    Component(credit_kafka_prod, "Credit Kafka Producer", "Spring Kafka", "Отправка заявок в топики: credit-requests ( ->Конвейер) credit-requests-abs ( ->АБС)")
+    Component(credit_kafka_cons, "Credit Kafka Consumer", "Spring Kafka", "Получение статусов из credit-statuses и предложений из pre-approved-offers")
+    Component(sms_notifier, "SMS Notification Service", "Spring Service", "СМС-уведомления об изменении статуса заявки")
+    Component(credit_cache, "Credit Products Cache", "Redis", "Кэш условий кредитования для быстрого отклика")
+    ComponentDb(credit_db, "БД микросервиса кредитов", "PostgreSQL", "Заявки, статусы, предодобренные предложения")
+}
+
+Component(site, "Сайт", "PHP + React.js", "Условия кредитов, форма заявки (Ф.И.О., телефон, паспортные данные)")
+
+ComponentQueue(kafka, "Apache Kafka", "Брокер сообщений", "Топики: credit-requests credit-requests-abs credit-statuses credit-disbursements pre-approved-offers")
+
+System_Boundary(conv_adapter_boundary, "Kafka-адаптер Кредитного конвейера [Java]") {
+    Component(conv_kafka_cons, "Conveyor Kafka Consumer", "Spring Kafka", "Получение заявок из credit-requests")
+    Component(camunda_client, "Camunda Process Starter", "Camunda Java API", "Запуск BPM-процесса обработки кредитной заявки в Camunda")
+    Component(conv_kafka_prod, "Conveyor Kafka Producer", "Spring Kafka", "Публикация статусов в credit-statuses и credit-disbursements")
+}
+
+System_Boundary(conveyor_boundary, "Кредитный конвейер") {
+    Component(camunda_engine, "Camunda BPM Engine", "Camunda, Java, Oracle", "Обработка кредитных заявок. BPM-процесс.")
+    ComponentDb(conv_db, "БД Конвейера", "Oracle", "Заявки, статусы, номера платежей")
+}
+
+System_Boundary(scoring_boundary, "Система кредитного скоринга") {
+    Component(scoring_api, "Scoring REST API", "Python, Flask", "Эндпоинты: /score (полный) /score-simplified (упрощённый)")
+    Component(scoring_batch, "Scoring Batch Processor", "Python", "Предрасчёт скорингов для существующих клиентов. Запуск в нерабочие часы")
+    Component(scoring_ml, "ML-модель скоринга", "Python, ML", "Расчёт кредитного рейтинга клиента")
+    ComponentDb(scoring_db, "БД Скоринга", "PostgreSQL", "Результаты скорингов, данные для моделей")
+}
+
+System_Boundary(abs_boundary, "АБС") {
+    Component(abs_kafka_adapter, "Kafka-адаптер АБС", "Java", "Расширен: топики credit-requests-abs credit-disbursements")
+    Component(abs_app, "Десктоп-клиент АБС", "Delphi", "Интерфейс для менеджеров")
+    ComponentDb(abs_db, "БД АБС", "Oracle PL-SQL", "Учёт операций, счета, зачисление кредитов, данные клиентов")
+}
+
+System_Ext(bki, "Бюро кредитных историй (БКИ)", "Внешняя система. REST API")
+Component(sms_gw, "СМС-шлюз", "", "Отправка СМС")
+System_Ext(telecom, "Телеком-оператор", "Доставка СМС")
+
+Rel_D(client, api_gw, "HTTPS", "Заявка на кредит")
+Rel_D(client_new, site, "HTTPS", "Заявка на кредит")
+Rel_D(site, api_gw, "REST API", "Передача заявки")
+Rel_D(api_gw, credit_api, "HTTP/REST", "Операции с кредитами")
+
+Rel_R(credit_api, preapproved_mgr, "Проверка предодобренного предложения")
+Rel_D(credit_api, scoring_client, "Запрос скоринга при подаче заявки")
+Rel_D(credit_api, credit_kafka_prod, "Отправка заявки в Kafka")
+Rel_D(credit_api, sms_notifier, "СМС-код подтверждения")
+Rel_R(credit_api, credit_cache, "Условия кредитов")
+Rel_D(credit_api, credit_db, "CRUD заявок")
+Rel_U(credit_kafka_cons, preapproved_mgr, "Обновление предложений")
+Rel_D(credit_kafka_cons, credit_db, "Обновление статусов")
+Rel_D(credit_kafka_cons, sms_notifier, "Триггер СМС при смене статуса")
+
+Rel_D(credit_kafka_prod, kafka, "credit-requests credit-requests-abs", "Kafka Producer")
+Rel_U(kafka, credit_kafka_cons, "credit-statuses pre-approved-offers", "Kafka Consumer")
+
+Rel_D(kafka, conv_kafka_cons, "credit-requests", "Kafka Consumer")
+Rel_D(conv_kafka_cons, camunda_client, "Запуск BPM-процесса")
+Rel_D(camunda_client, camunda_engine, "Camunda Java API")
+Rel_D(camunda_engine, conv_db, "CRUD", "SQL")
+Rel_U(camunda_engine, conv_kafka_prod, "Событие смены статуса")
+Rel_U(conv_kafka_prod, kafka, "credit-statuses credit-disbursements", "Kafka Producer")
+
+Rel_D(bo_cred, camunda_engine, "Обработка заявок", "Веб-интерфейс")
+
+Rel_D(kafka, abs_kafka_adapter, "credit-requests-abs credit-disbursements", "Kafka Consumer")
+Rel_D(abs_kafka_adapter, abs_db, "Синхронизация заявок, зачисление кредитов", "SQL / PL-SQL")
+Rel_D(front_mgr, abs_app, "Продолжение заявки с сайта", "Десктоп")
+Rel_D(abs_app, abs_db, "Все операции", "SQL")
+
+Rel_D(scoring_client, scoring_api, "REST API /score /score-simplified", "HTTPS")
+Rel_D(scoring_api, scoring_ml, "Расчёт рейтинга")
+Rel_D(scoring_api, scoring_db, "Данные", "SQL")
+Rel_D(scoring_batch, scoring_ml, "Массовый расчёт (ночь)")
+Rel_D(scoring_batch, kafka, "pre-approved-offers", "Kafka Producer")
+Rel_D(scoring_api, bki, "Кредитная история", "REST API / HTTPS")
+Rel_U(abs_db, scoring_batch, "Данные клиентов (batch, раз в сутки)", "SQL / файлы")
+
+Rel_D(sms_notifier, sms_gw, "СМС-уведомления и коды", "HTTP/API")
+Rel_D(sms_gw, telecom, "Отправка СМС", "API")
+
+@enduml
